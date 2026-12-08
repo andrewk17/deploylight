@@ -43,6 +43,7 @@ enum Formatting {
         case .ready: return duration.map { "Built in \($0)" } ?? "Ready"
         case .error: return duration.map { "Failed after \($0)" } ?? "Failed"
         case .canceled: return "Canceled"
+        case .stuck: return "Stuck in queue"
         case .unknown: return "Unknown"
         }
     }
@@ -92,7 +93,7 @@ extension Deployment {
             return now.timeIntervalSince(createdAt)
         case .ready, .error:
             return finishedAt.map { max($0.timeIntervalSince(buildStartedAt), 0) }
-        case .canceled, .unknown:
+        case .canceled, .stuck, .unknown:
             return nil
         }
     }
@@ -104,7 +105,7 @@ extension Deployment.State {
         case .ready: "checkmark.circle.fill"
         case .error: "xmark.circle.fill"
         case .building: "hourglass"
-        case .queued: "clock.circle.fill"
+        case .queued, .stuck: "clock.circle.fill"
         case .canceled: "minus.circle.fill"
         case .unknown: "questionmark.circle"
         }
@@ -116,7 +117,7 @@ extension Deployment.State {
         case .error: .systemRed
         case .building: .systemYellow
         case .queued: .systemOrange
-        case .canceled, .unknown: .systemGray
+        case .canceled, .stuck, .unknown: .systemGray
         }
     }
 
@@ -124,7 +125,7 @@ extension Deployment.State {
     /// symbol's inner glyph the same as its background, leaving a blank disc.
     var symbolColors: [NSColor] {
         switch self {
-        case .ready, .error, .queued, .canceled: [.white, color]
+        case .ready, .error, .queued, .canceled, .stuck: [.white, color]
         case .building, .unknown: [color]
         }
     }

@@ -72,7 +72,9 @@ actor GitHubActionsProvider: DeploymentProvider {
                 guard let result = history[watch.id] else { continue }
                 let repo = watch.repository
                 let name = (workflowsByRepo[repo.fullName]?.count ?? 0) > 1 ? "\(repo.name) · \(watch.workflow.name)" : repo.name
-                deployments += result.value.runs.compactMap { $0.deployment(for: watch, projectName: name) }
+                let runs = result.value.runs
+                let stuck = GitHubRun.stuckRunIDs(in: runs, now: now())
+                deployments += runs.compactMap { $0.deployment(for: watch, projectName: name, stuck: stuck.contains($0.id)) }
             }
             return deployments.sorted { $0.createdAt > $1.createdAt }
         } catch let GitHubAPIError.rateLimited(reset) {

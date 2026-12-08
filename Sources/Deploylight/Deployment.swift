@@ -14,6 +14,8 @@ struct Deployment: Equatable {
         case ready
         case error
         case canceled
+        /// Queued at the provider but never going to start, such as a GitHub run with no jobs.
+        case stuck
         case unknown
 
         var isActive: Bool {

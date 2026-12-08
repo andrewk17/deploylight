@@ -61,7 +61,7 @@ struct DeploymentFilter {
         case .ready: return preferences.showReady
         case .building: return preferences.showBuilding
         case .error: return preferences.showError
-        case .queued: return preferences.showQueued
+        case .queued, .stuck: return preferences.showQueued
         case .canceled: return preferences.showCanceled
         case .unknown: return true
         }

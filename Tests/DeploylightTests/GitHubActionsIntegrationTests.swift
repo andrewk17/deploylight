@@ -36,7 +36,9 @@ final class GitHubActionsIntegrationTests: XCTestCase {
             default: return FixtureResponse(status: 404)
             }
         }
-        let service = DeploymentService(providers: [GitHubActionsProvider(client: GitHubClient(session: session))])
+        let fixtureNow = ISO8601DateFormatter().date(from: "2026-09-01T09:05:00Z")!
+        let provider = GitHubActionsProvider(client: GitHubClient(session: session), now: { fixtureNow })
+        let service = DeploymentService(providers: [provider])
         var preferences = Preferences.default
         preferences.githubToken = "fixture-token"
         XCTAssertEqual(service.configuredProviders(preferences), [.github])
@@ -227,6 +229,51 @@ final class GitHubActionsIntegrationTests: XCTestCase {
             XCTAssertEqual(byID[String(400 + index)]?.target, item.target,
                            "\(item.event) on \(item.branch) from \(item.headRepository ?? "an unspecified repository")")
         }
+    }
+
+    func testQueuedRunsThatWillNeverStartAreStuck() async throws {
+        // GitHub sometimes leaves a run "queued" with no jobs. It can't be cancelled, so it
+        // would count up in the menu bar forever unless Deploylight gives up on it.
+        let runs = runPage([
+            run(id: 600, status: "queued", conclusion: nil, created: "2026-09-01T09:00:00Z"),  // overtaken
+            run(id: 601, status: "completed", conclusion: "success", created: "2026-09-01T09:10:00Z"),
+            run(id: 602, status: "completed", conclusion: "startup_failure", created: "2026-09-01T09:25:00Z"),
+            run(id: 603, status: "queued", conclusion: nil, created: "2026-09-01T09:05:00Z"),  // overtaken
+            run(id: 604, status: "waiting", conclusion: nil, created: "2026-09-01T08:00:00Z"),  // awaiting approval
+            run(id: 605, status: "pending", conclusion: nil, created: "2026-09-01T08:00:00Z"),  // awaiting concurrency
+            run(id: 606, status: "queued", conclusion: nil, created: "2026-09-01T09:20:00Z"),  // nothing newer ran
+            run(id: 607, status: "requested", conclusion: nil, created: "2026-08-31T09:00:00Z"),  // over GitHub's 24h limit
+        ])
+        let session = FixtureHTTP.session { request in
+            switch request.url!.path {
+            case "/user/repos": return FixtureResponse(body: self.repoPage(["owner/worker"]))
+            case "/repos/owner/worker/actions/workflows": return FixtureResponse(body: #"{"workflows":[{"id":1,"name":"Deploy","path":".github/workflows/deploy.yml"}]}"#)
+            case "/repos/owner/worker/actions/workflows/1/runs": return FixtureResponse(body: runs)
+            default: return FixtureResponse(status: 404)
+            }
+        }
+        let clock = FixtureClock(ISO8601DateFormatter().date(from: "2026-09-01T09:14:00Z")!)
+        let provider = GitHubActionsProvider(client: GitHubClient(session: session), now: { clock.now })
+        var preferences = Preferences.default
+        preferences.githubToken = "fixture-token"
+        func states() async throws -> [String: Deployment.State] {
+            Dictionary(uniqueKeysWithValues: try await provider.fetchDeployments(preferences: preferences).map { ($0.id, $0.state) })
+        }
+
+        // 603 has waited only 9 minutes since it was created.
+        let early = try await states()
+        XCTAssertEqual(early["600"], .stuck)
+        XCTAssertEqual(early["603"], .queued)
+
+        clock.advance(by: 16 * 60)
+        let later = try await states()
+        XCTAssertEqual(later["600"], .stuck)
+        XCTAssertEqual(later["603"], .stuck)
+        XCTAssertEqual(later["604"], .queued)
+        XCTAssertEqual(later["605"], .queued)
+        XCTAssertEqual(later["606"], .queued)
+        XCTAssertEqual(later["607"], .stuck)
+        XCTAssertFalse(Deployment.State.stuck.isActive)
     }
 
     func testPartialRunFailuresReuseHistoryAndAllFailuresSurfaceAnError() async throws {
@@ -555,12 +602,12 @@ final class GitHubActionsIntegrationTests: XCTestCase {
 
     private func run(
         id: Int, status: String, conclusion: String?, event: String = "push", branch: String = "main",
-        start: String? = "2026-09-01T09:01:00Z", headRepository: String? = nil
+        start: String? = "2026-09-01T09:01:00Z", headRepository: String? = nil, created: String = "2026-09-01T09:00:00Z"
     ) -> String {
         let conclusionJSON = conclusion.map { "\"\($0)\"" } ?? "null"
         let startJSON = start.map { "\"\($0)\"" } ?? "null"
         let repositoryJSON = headRepository.map { #"{"full_name":"\#($0)"}"# } ?? "null"
-        return #"{"id":\#(id),"status":"\#(status)","conclusion":\#(conclusionJSON),"event":"\#(event)","head_branch":"\#(branch)","head_repository":\#(repositoryJSON),"head_commit":{"message":"Deploy Worker\n\nMore details"},"created_at":"2026-09-01T09:00:00Z","run_started_at":\#(startJSON),"updated_at":"2026-09-01T09:03:00Z","html_url":"https://github.com/owner/worker/actions/runs/\#(id)"}"#
+        return #"{"id":\#(id),"status":"\#(status)","conclusion":\#(conclusionJSON),"event":"\#(event)","head_branch":"\#(branch)","head_repository":\#(repositoryJSON),"head_commit":{"message":"Deploy Worker\n\nMore details"},"created_at":"\#(created)","run_started_at":\#(startJSON),"updated_at":"2026-09-01T09:03:00Z","html_url":"https://github.com/owner/worker/actions/runs/\#(id)"}"#
     }
 
     private func runPage(_ runs: [String]) -> String {
@@ -570,7 +617,11 @@ final class GitHubActionsIntegrationTests: XCTestCase {
 
 private final class FixtureClock: @unchecked Sendable {
     private let lock = NSLock()
-    private var date = Date()
+    private var date: Date
+
+    init(_ date: Date = Date()) {
+        self.date = date
+    }
 
     var now: Date { lock.withLock { date } }
 
