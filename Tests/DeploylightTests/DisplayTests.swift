@@ -49,6 +49,7 @@ final class DisplayTests: XCTestCase {
         XCTAssertEqual(status(.ready, finished: false), "Ready")
         XCTAssertEqual(status(.error), "Failed after 2:00")
         XCTAssertEqual(status(.canceled), "Canceled")
+        XCTAssertEqual(status(.stuck), "Stuck in queue")
     }
 
     @MainActor
