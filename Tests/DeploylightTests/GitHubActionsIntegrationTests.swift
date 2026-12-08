@@ -234,15 +234,21 @@ final class GitHubActionsIntegrationTests: XCTestCase {
     func testQueuedRunsThatWillNeverStartAreStuck() async throws {
         // GitHub sometimes leaves a run "queued" with no jobs. It can't be cancelled, so it
         // would count up in the menu bar forever unless Deploylight gives up on it.
+        // Fresh runs start when they're created; times are September 2026, UTC.
+        func at(_ time: String, run id: Int, _ status: String, _ conclusion: String?) -> String {
+            run(id: id, status: status, conclusion: conclusion, start: "2026-\(time):00Z", created: "2026-\(time):00Z")
+        }
         let runs = runPage([
-            run(id: 600, status: "queued", conclusion: nil, created: "2026-09-01T09:00:00Z"),  // overtaken
-            run(id: 601, status: "completed", conclusion: "success", created: "2026-09-01T09:10:00Z"),
-            run(id: 602, status: "completed", conclusion: "startup_failure", created: "2026-09-01T09:25:00Z"),
-            run(id: 603, status: "queued", conclusion: nil, created: "2026-09-01T09:05:00Z"),  // overtaken
-            run(id: 604, status: "waiting", conclusion: nil, created: "2026-09-01T08:00:00Z"),  // awaiting approval
-            run(id: 605, status: "pending", conclusion: nil, created: "2026-09-01T08:00:00Z"),  // awaiting concurrency
-            run(id: 606, status: "queued", conclusion: nil, created: "2026-09-01T09:20:00Z"),  // nothing newer ran
-            run(id: 607, status: "requested", conclusion: nil, created: "2026-08-31T09:00:00Z"),  // over GitHub's 24h limit
+            at("09-01T09:00", run: 600, "queued", nil),  // overtaken
+            at("09-01T09:10", run: 601, "completed", "success"),
+            at("09-01T09:25", run: 602, "completed", "startup_failure"),
+            at("09-01T09:05", run: 603, "queued", nil),  // overtaken
+            at("09-01T08:00", run: 604, "waiting", nil),  // awaiting approval
+            at("09-01T08:00", run: 605, "pending", nil),  // awaiting concurrency
+            at("09-01T09:20", run: 606, "queued", nil),  // nothing newer ran
+            at("08-31T09:00", run: 607, "requested", nil),  // queued over 24h
+            // A re-run of an old run keeps its created_at; it has waited only since run_started_at.
+            run(id: 608, status: "queued", conclusion: nil, start: "2026-09-01T09:13:00Z", created: "2026-08-30T09:00:00Z"),
         ])
         let session = FixtureHTTP.session { request in
             switch request.url!.path {
@@ -273,6 +279,7 @@ final class GitHubActionsIntegrationTests: XCTestCase {
         XCTAssertEqual(later["605"], .queued)
         XCTAssertEqual(later["606"], .queued)
         XCTAssertEqual(later["607"], .stuck)
+        XCTAssertEqual(later["608"], .queued)
         XCTAssertFalse(Deployment.State.stuck.isActive)
     }
 

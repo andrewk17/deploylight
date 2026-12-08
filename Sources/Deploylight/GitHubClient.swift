@@ -115,7 +115,8 @@ struct GitHubRun: Decodable {
     let updatedAt: Date
     let htmlUrl: URL
 
-    /// GitHub cancels a job that has waited 24 hours for a runner, so a run queued longer never starts.
+    /// How long a run may sit queued before Deploylight stops believing it will start. GitHub drops
+    /// self-hosted jobs after 24 hours in the queue; runs with no jobs can stay queued for weeks.
     static let queueLimit: TimeInterval = 24 * 60 * 60
     /// How long a run may sit queued after a newer run of its workflow has started.
     static let overtakenGrace: TimeInterval = 10 * 60
@@ -125,15 +126,18 @@ struct GitHubRun: Decodable {
     /// Runs waiting for an approval ("waiting") or a concurrency slot ("pending") can wait
     /// legitimately, so only "queued" and "requested" runs are judged.
     static func stuckRunIDs(in runs: [Self], now: Date) -> Set<Int64> {
-        let newestStart = runs.filter(\.ran).map(\.createdAt).max()
+        let newestStart = runs.filter(\.ran).map(\.attemptStartedAt).max()
         return Set(runs.filter { run in
             guard run.status == "queued" || run.status == "requested" else { return false }
-            let waited = now.timeIntervalSince(run.createdAt)
+            let waited = now.timeIntervalSince(run.attemptStartedAt)
             if waited >= queueLimit { return true }
-            guard let newestStart, newestStart > run.createdAt else { return false }
+            guard let newestStart, newestStart > run.attemptStartedAt else { return false }
             return waited >= overtakenGrace
         }.map(\.id))
     }
+
+    /// When the latest attempt began. A re-run keeps the run's `created_at` and resets `run_started_at`.
+    private var attemptStartedAt: Date { runStartedAt ?? createdAt }
 
     /// Whether the run got as far as running its jobs.
     private var ran: Bool {
